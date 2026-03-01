@@ -5,97 +5,140 @@
 
 ---
 
-## 1. Full Service Interaction Map
+## 1. Service Overview
 
-How all services communicate — synchronous paths (REST/gRPC) and asynchronous paths (Kafka).
+### 1a. Service Groups & Ownership
+
+The eight microservices grouped by domain responsibility.
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#1e40af', 'primaryTextColor': '#ffffff', 'primaryBorderColor': '#1e3a8a', 'lineColor': '#64748b', 'secondaryColor': '#dbeafe', 'edgeLabelBackground': '#ffffff'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#1e40af', 'primaryTextColor': '#ffffff', 'lineColor': '#475569', 'secondaryColor': '#dbeafe'}}}%%
+graph TD
+    classDef ingestion fill:#374151,color:#fff,stroke:#1f2937,stroke-width:2px
+    classDef core fill:#1e40af,color:#fff,stroke:#1e3a8a,stroke-width:2px
+    classDef supply fill:#065f46,color:#fff,stroke:#047857,stroke-width:2px
+    classDef intelligence fill:#7c3aed,color:#fff,stroke:#6d28d9,stroke-width:2px
+    classDef platform fill:#92400e,color:#fff,stroke:#b45309,stroke-width:2px
+
+    subgraph ING ["📥  Ingestion"]
+        INGEST["POS Ingest Service\ndedup · validate · publish"]
+    end
+
+    subgraph CORE ["🏬  Core Commerce"]
+        INV["Inventory Service\nCQRS · event-sourced"]
+        MERCH["Merchandising Service\nclustering · assortment"]
+        PRICE["Pricing & Promotion\nrule engine · blue-green"]
+    end
+
+    subgraph SUPPLY ["🔁  Supply Chain"]
+        REPLEN["Replenishment Service\nEOQ · Saga"]
+        VENDOR["Vendor Integration\nEDI · REST · circuit breaker"]
+    end
+
+    subgraph INTEL ["🧠  Intelligence"]
+        FORECAST["Forecasting Engine\nProphet · batch + streaming"]
+    end
+
+    subgraph ANALYTICS ["📊  Analytics"]
+        ANLT["Analytics Platform\nKafka Connect · dbt"]
+    end
+
+    ING --> CORE
+    CORE --> SUPPLY
+    INTEL -.->|"demand signals"| SUPPLY
+    CORE -.->|"sales data"| ANALYTICS
+
+    class INGEST ingestion
+    class INV,MERCH,PRICE core
+    class REPLEN,VENDOR supply
+    class FORECAST intelligence
+    class ANLT analytics
+```
+
+---
+
+### 1b. Event-Driven Communication
+
+Which service publishes each Kafka topic and which services consume it.
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#92400e', 'primaryTextColor': '#ffffff', 'lineColor': '#475569', 'secondaryColor': '#fef3c7'}}}%%
 graph LR
     classDef service fill:#1e40af,color:#fff,stroke:#1e3a8a,stroke-width:2px
-    classDef datastore fill:#059669,color:#fff,stroke:#047857,stroke-width:2px
-    classDef kafka fill:#d97706,color:#fff,stroke:#b45309,stroke-width:2px
+    classDef topic fill:#92400e,color:#fff,stroke:#b45309,stroke-width:2px
     classDef analytics fill:#7c3aed,color:#fff,stroke:#6d28d9,stroke-width:2px
-    classDef external fill:#dc2626,color:#fff,stroke:#b91c1c,stroke-width:2px
+
+    INGEST["POS Ingest"]
+    INV["Inventory Svc"]
+    REPLEN["Replenishment Svc"]
+    VENDOR["Vendor Integration"]
+
+    T1[["sale-events\n120 partitions"]]
+    T2[["inventory-updated\n120 partitions"]]
+    T3[["po-events\n30 partitions"]]
+    T4[["vendor-ack\n30 partitions"]]
+
+    INV_C["Inventory Svc\n(consumer)"]
+    ANL["Analytics Platform\n(consumer)"]
+    FORE["Forecasting Engine\n(consumer)"]
+    REPLEN_C["Replenishment Svc\n(consumer)"]
+
+    INGEST -->|"publishes"| T1
+    INV -->|"publishes"| T2
+    REPLEN -->|"publishes"| T3
+    VENDOR -->|"publishes"| T4
+
+    T1 --> INV_C
+    T1 --> ANL
+    T2 --> FORE
+    T2 --> REPLEN_C
+    T4 --> REPLEN_C
+
+    class INGEST,INV,REPLEN,VENDOR service
+    class T1,T2,T3,T4 topic
+    class INV_C,ANL,FORE,REPLEN_C analytics
+```
+
+---
+
+### 1c. Synchronous Service Calls
+
+REST and gRPC calls between services (non-Kafka paths).
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#1e40af', 'primaryTextColor': '#ffffff', 'lineColor': '#475569', 'secondaryColor': '#dbeafe'}}}%%
+graph LR
+    classDef client fill:#7f1d1d,color:#fff,stroke:#b91c1c,stroke-width:2px
     classDef gateway fill:#374151,color:#fff,stroke:#1f2937,stroke-width:2px
+    classDef service fill:#1e40af,color:#fff,stroke:#1e3a8a,stroke-width:2px
+    classDef external fill:#7f1d1d,color:#fff,stroke:#b91c1c,stroke-width:2px
 
-    %% External actors
-    POS["🖥️ POS Terminals\n15K Stores"]
-    VENDOR_EXT["📦 Vendor ERP\nEDI / REST"]
-    BI["📊 BI Tools\nTableau/Looker"]
-    ADMIN["👤 Merch Manager\nAdmin UI"]
+    POS["🖥️ POS"]
+    ADMIN["📋 Admin UI"]
+    GW["API Gateway"]
 
-    %% Gateway
-    GW["API Gateway\nKong"]
+    INGEST["POS Ingest"]
+    INV["Inventory Svc"]
+    MERCH["Merchandising"]
+    PRICE["Pricing"]
+    REPLEN["Replenishment"]
+    VENDOR["Vendor Integration"]
+    VENDOR_ERP["🏭 Vendor ERP"]
 
-    %% Services
-    INGEST["POS Ingest\nService"]
-    INV["Inventory\nService"]
-    MERCH["Merchandising\nService"]
-    PRICE["Pricing &\nPromotion Engine"]
-    FORECAST["Forecasting\nEngine"]
-    REPLEN["Replenishment\nService"]
-    VENDOR["Vendor Integration\nService"]
-    ANALYTICS["Analytics\nPlatform"]
+    POS -->|"POST /v1/sale"| GW
+    ADMIN -->|"REST admin APIs"| GW
+    GW -->|"ingest"| INGEST
+    GW -->|"read APIs"| INV
+    GW -->|"assortment"| MERCH
+    GW -->|"pricing"| PRICE
+    GW -->|"PO mgmt"| REPLEN
+    REPLEN -->|"gRPC · SendPO"| VENDOR
+    VENDOR -->|"EDI 850 / REST"| VENDOR_ERP
+    VENDOR_ERP -->|"EDI 855 ACK"| VENDOR
 
-    %% Kafka
-    KAFKA["⚡ Apache Kafka\nAmazon MSK\n120 partitions"]
-
-    %% Data stores
-    AURORA["🗄️ Aurora PostgreSQL\nOLTP"]
-    REDIS["⚡ Redis Cluster\nElastiCache"]
-    SNOW["❄️ Snowflake\nOLAP"]
-    S3["🪣 Amazon S3\nObject Storage"]
-
-    %% Sync flows
-    POS -->|"HTTPS POST /sale"| GW
-    GW -->|"Route → ingest"| INGEST
-    ADMIN -->|"HTTPS REST"| GW
-    GW -->|"Route → admin APIs"| MERCH
-    GW -->|"Route → admin APIs"| PRICE
-    GW -->|"Route → read APIs"| INV
-
-    %% Kafka publish
-    INGEST -->|"SaleEvent\n[sale-events]"| KAFKA
-
-    %% Kafka consume
-    KAFKA -->|"[sale-events]"| INV
-    KAFKA -->|"[sale-events]"| ANALYTICS
-    KAFKA -->|"[inventory-updated]"| REPLEN
-    KAFKA -->|"[inventory-updated]"| FORECAST
-    KAFKA -->|"[vendor-ack]"| REPLEN
-
-    %% Service → Kafka publish
-    INV -->|"InventoryUpdated\n[inventory-updated]"| KAFKA
-    REPLEN -->|"POCreated\n[po-events]"| KAFKA
-    VENDOR -->|"VendorAck\n[vendor-ack]"| KAFKA
-
-    %% Service → Data stores
-    INV --- AURORA
-    INV --- REDIS
-    MERCH --- AURORA
-    MERCH --- REDIS
-    PRICE --- AURORA
-    PRICE --- REDIS
-    REPLEN --- AURORA
-    REPLEN --- REDIS
-    FORECAST --- S3
-    FORECAST --- REDIS
-    ANALYTICS --- SNOW
-
-    %% Inter-service sync
-    REPLEN -->|"gRPC: SendPO"| VENDOR
-    VENDOR -->|"EDI 850 / REST"| VENDOR_EXT
-    VENDOR_EXT -->|"EDI 855/856"| VENDOR
-
-    SNOW -->|"SQL queries"| BI
-
-    class INGEST,INV,MERCH,PRICE,FORECAST,REPLEN,VENDOR,ANALYTICS service
-    class AURORA,REDIS,SNOW,S3 datastore
-    class KAFKA kafka
-    class POS,VENDOR_EXT,BI external
+    class POS,ADMIN,VENDOR_ERP client
     class GW gateway
-    class ADMIN external
+    class INGEST,INV,MERCH,PRICE,REPLEN,VENDOR service
 ```
 
 ---
